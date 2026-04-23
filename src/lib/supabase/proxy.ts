@@ -7,6 +7,17 @@ import { NextResponse, type NextRequest } from "next/server";
  * to `proxy`).
  */
 export async function updateSession(request: NextRequest) {
+  // Supabase strips paths / query strings from `redirect_to` back to
+  // `site_url` when the URL doesn't exactly match URIAllowList. We accept
+  // that and forward any ?code= landing on the root to the real callback
+  // route instead of fighting the validator.
+  const code = request.nextUrl.searchParams.get("code");
+  if (code && request.nextUrl.pathname === "/") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/auth/callback";
+    return NextResponse.redirect(url);
+  }
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(
