@@ -19,7 +19,26 @@ interface SubscriptionRow {
   billing_cycle: "monthly" | "yearly" | "weekly" | "quarterly";
   last_used_at: string | null;
   status: "active" | "cancelled";
+  source: "seed" | "plaid" | "gmail" | "manual";
+  external_id: string | null;
+  plaid_item_id: string | null;
+  merchant_name: string | null;
+  category: string | null;
+  first_charged_at: string | null;
+  next_charge_at: string | null;
   created_at: string;
+}
+
+interface PlaidItemRow {
+  item_id: string;
+  user_id: string;
+  access_token: string;
+  institution_id: string | null;
+  institution_name: string | null;
+  cursor: string | null;
+  last_synced_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 interface EmailRow {
@@ -112,6 +131,16 @@ export type Database = {
           provider: "google";
         };
         Update: Partial<UserIntegrationRow>;
+        Relationships: [];
+      };
+      plaid_items: {
+        Row: PlaidItemRow;
+        Insert: Partial<PlaidItemRow> & {
+          item_id: string;
+          user_id: string;
+          access_token: string;
+        };
+        Update: Partial<PlaidItemRow>;
         Relationships: [];
       };
     };

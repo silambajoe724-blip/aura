@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { seedOrSyncInbox } from "@/lib/agents/gmail";
 import {
   proposeCancellationsForStale,
-  seedSubscriptionsIfEmpty,
+  seedOrSyncSubscriptions,
 } from "@/lib/agents/subscriptions";
 
 export const runtime = "nodejs";
@@ -19,7 +19,7 @@ export async function POST() {
 
   await Promise.all([
     seedOrSyncInbox(supabase, user.id),
-    seedSubscriptionsIfEmpty(supabase, user.id),
+    seedOrSyncSubscriptions(supabase, user.id),
   ]);
 
   const queued = await proposeCancellationsForStale(supabase, user.id, 30);

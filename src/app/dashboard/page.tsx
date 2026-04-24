@@ -7,8 +7,10 @@ import { ScanButton } from "@/components/ScanButton";
 import { SignOutButton } from "@/components/SignOutButton";
 import { SubscriptionList } from "@/components/SubscriptionList";
 import { GmailStatus } from "@/components/GmailStatus";
+import { BankStatus } from "@/components/BankStatus";
 import { seedOrSyncInbox } from "@/lib/agents/gmail";
-import { seedSubscriptionsIfEmpty } from "@/lib/agents/subscriptions";
+import { seedOrSyncSubscriptions } from "@/lib/agents/subscriptions";
+import { isPlaidConfigured } from "@/lib/integrations/plaid";
 import { createClient } from "@/lib/supabase/server";
 import type { Subscription, Task, UserIntegration } from "@/lib/types";
 
@@ -28,10 +30,11 @@ export default async function DashboardPage() {
   // First-login seeding / incremental Gmail sync (idempotent).
   await Promise.all([
     seedOrSyncInbox(supabase, user.id),
-    seedSubscriptionsIfEmpty(supabase, user.id),
+    seedOrSyncSubscriptions(supabase, user.id),
   ]);
 
-  const [pendingRes, subsRes, inboxCountRes, integrationRes] = await Promise.all([
+  const [pendingRes, subsRes, inboxCountRes, integrationRes, plaidItemsRes] =
+    await Promise.all([
     supabase
       .from("tasks")
       .select("*")
@@ -57,12 +60,23 @@ export default async function DashboardPage() {
       .eq("user_id", user.id)
       .eq("provider", "google")
       .maybeSingle(),
+    supabase
+      .from("plaid_items")
+      .select("item_id, institution_name, last_synced_at")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: true }),
   ]);
 
   const pending = (pendingRes.data ?? []) as Task[];
   const subs = (subsRes.data ?? []) as Subscription[];
   const inboxCount = inboxCountRes.count ?? 0;
   const integration = (integrationRes.data ?? null) as UserIntegration | null;
+  const plaidItems = (plaidItemsRes.data ?? []) as Array<{
+    item_id: string;
+    institution_name: string | null;
+    last_synced_at: string | null;
+  }>;
+  const plaidConfigured = isPlaidConfigured();
 
   const monthlySpend = subs.reduce((total, s) => {
     switch (s.billing_cycle) {
@@ -160,6 +174,8 @@ export default async function DashboardPage() {
             account={integration?.provider_account_email ?? null}
             lastSyncedAt={integration?.last_synced_at ?? null}
           />
+
+          <BankStatus items={plaidItems} configured={plaidConfigured} />
 
           <GlassCard>
             <p className="mb-3 text-xs uppercase tracking-[0.18em] text-white/40">
