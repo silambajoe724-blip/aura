@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import {
   Mail,
   MailX,
@@ -69,10 +70,19 @@ export function PendingActionCard({ task }: { task: Task }) {
       } catch {
         // Ignore — not all browsers implement the Vibration API.
       }
+      if (action === "approve") {
+        toast.success("Done.", { description: task.title });
+      } else {
+        toast("Dismissed.", { description: task.title });
+      }
       setGone(action);
       setTimeout(() => router.refresh(), 260);
     } catch (err) {
       console.error(err);
+      toast.error("Something went wrong", {
+        description:
+          err instanceof Error ? err.message : "Please try again in a moment.",
+      });
       setBusy(null);
     }
   }

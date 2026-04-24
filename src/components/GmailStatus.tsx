@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CheckCircle2, Loader2, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -57,9 +58,12 @@ export function GmailStatus({ connected, account, lastSyncedAt }: GmailStatusPro
     setBusy(null);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      setError(body.message ?? "Sync failed");
+      const msg = body.message ?? "Sync failed";
+      setError(msg);
+      toast.error("Gmail sync failed", { description: msg });
       return;
     }
+    toast.success("Gmail inbox synced");
     router.refresh();
   }
 
@@ -71,9 +75,12 @@ export function GmailStatus({ connected, account, lastSyncedAt }: GmailStatusPro
     setBusy(null);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      setError(body.message ?? "Disconnect failed");
+      const msg = body.message ?? "Disconnect failed";
+      setError(msg);
+      toast.error("Gmail disconnect failed", { description: msg });
       return;
     }
+    toast("Gmail disconnected");
     router.refresh();
   }
 

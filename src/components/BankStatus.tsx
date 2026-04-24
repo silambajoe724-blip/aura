@@ -7,6 +7,7 @@ import {
   type PlaidLinkOnSuccessMetadata,
 } from "react-plaid-link";
 import { Banknote, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 export interface BankStatusProps {
@@ -44,9 +45,14 @@ export function BankStatus({ items, configured }: BankStatusProps) {
       setBusy(null);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        setError(body.message ?? "Link failed");
+        const msg = body.message ?? "Link failed";
+        setError(msg);
+        toast.error("Bank link failed", { description: msg });
         return;
       }
+      toast.success("Bank connected", {
+        description: "Detecting recurring charges\u2026",
+      });
       setLinkToken(null);
       router.refresh();
     },
@@ -89,9 +95,12 @@ export function BankStatus({ items, configured }: BankStatusProps) {
     setBusy(null);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      setError(body.message ?? "Sync failed");
+      const msg = body.message ?? "Sync failed";
+      setError(msg);
+      toast.error("Bank sync failed", { description: msg });
       return;
     }
+    toast.success("Subscriptions refreshed");
     router.refresh();
   }
 
@@ -108,9 +117,12 @@ export function BankStatus({ items, configured }: BankStatusProps) {
     setBusy(null);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      setError(body.message ?? "Disconnect failed");
+      const msg = body.message ?? "Disconnect failed";
+      setError(msg);
+      toast.error("Bank disconnect failed", { description: msg });
       return;
     }
+    toast("All banks disconnected");
     router.refresh();
   }
 

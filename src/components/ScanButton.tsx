@@ -1,14 +1,14 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Radar, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 export function ScanButton() {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [note, setNote] = useState<string | null>(null);
 
   return (
     <div className="flex items-center gap-3">
@@ -17,18 +17,22 @@ export function ScanButton() {
         disabled={pending}
         onClick={() => {
           startTransition(async () => {
-            setNote(null);
             const res = await fetch("/api/agent/scan", { method: "POST" });
             if (!res.ok) {
-              setNote("Scan failed.");
+              toast.error("Scan failed", {
+                description: "Check your connection and try again.",
+              });
               return;
             }
             const json = (await res.json()) as { queued: number };
-            setNote(
-              json.queued > 0
-                ? `Queued ${json.queued} new action${json.queued === 1 ? "" : "s"}.`
-                : "All clear — nothing new to do.",
-            );
+            if (json.queued > 0) {
+              toast.success(
+                `Queued ${json.queued} new action${json.queued === 1 ? "" : "s"}`,
+                { description: "Review them below and one-tap to approve." },
+              );
+            } else {
+              toast("All clear", { description: "Nothing new to do." });
+            }
             router.refresh();
           });
         }}
@@ -45,7 +49,6 @@ export function ScanButton() {
         )}
         Scan
       </button>
-      {note ? <span className="text-xs text-white/50">{note}</span> : null}
     </div>
   );
 }

@@ -119,8 +119,8 @@ export default async function DashboardPage() {
   }, 0);
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-6 py-6">
-      <header className="flex items-center justify-between">
+    <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 py-5 sm:px-6 sm:py-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <Logo />
         <div className="flex items-center gap-2">
           <ScanButton />
@@ -161,11 +161,11 @@ export default async function DashboardPage() {
         />
       </section>
 
-      <section className="mt-10">
+      <section className="mt-8 sm:mt-10">
         <p className="text-xs uppercase tracking-[0.22em] text-white/40">
           Command
         </p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">
+        <h1 className="mt-1 text-2xl sm:text-3xl font-semibold tracking-tight text-white">
           Good to see you.
         </h1>
         <p className="mt-1 text-sm text-white/50">
@@ -176,7 +176,7 @@ export default async function DashboardPage() {
         </div>
       </section>
 
-      <section className="mt-12 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">
+      <section className="mt-10 grid grid-cols-1 gap-5 sm:mt-12 sm:gap-6 lg:grid-cols-[1fr_320px]">
         <div>
           <div className="flex items-baseline justify-between">
             <h2 className="text-sm font-medium text-white/80">
