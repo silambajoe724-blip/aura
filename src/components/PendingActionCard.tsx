@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import {
   Mail,
   MailX,
@@ -51,7 +52,7 @@ function preview(task: Task): string | null {
 export function PendingActionCard({ task }: { task: Task }) {
   const router = useRouter();
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
-  const [gone, setGone] = useState(false);
+  const [gone, setGone] = useState<"approve" | "reject" | null>(null);
   const Icon = ICONS[task.kind];
   const description = task.description ?? preview(task);
   const bodyPreview = preview(task);
@@ -63,10 +64,25 @@ export function PendingActionCard({ task }: { task: Task }) {
         method: "POST",
       });
       if (!res.ok) throw new Error(await res.text());
-      setGone(true);
-      setTimeout(() => router.refresh(), 220);
+      // Light haptic on mobile if supported.
+      try {
+        navigator.vibrate?.(action === "approve" ? [8, 20, 12] : 6);
+      } catch {
+        // Ignore — not all browsers implement the Vibration API.
+      }
+      if (action === "approve") {
+        toast.success("Done.", { description: task.title });
+      } else {
+        toast("Dismissed.", { description: task.title });
+      }
+      setGone(action);
+      setTimeout(() => router.refresh(), 260);
     } catch (err) {
       console.error(err);
+      toast.error("Something went wrong", {
+        description:
+          err instanceof Error ? err.message : "Please try again in a moment.",
+      });
       setBusy(null);
     }
   }
@@ -75,13 +91,15 @@ export function PendingActionCard({ task }: { task: Task }) {
     <motion.article
       layout
       initial={{ opacity: 0, y: 8 }}
-      animate={{
-        opacity: gone ? 0 : 1,
-        y: 0,
-        scale: gone ? 0.98 : 1,
-      }}
+      animate={
+        gone === "approve"
+          ? { opacity: 0, x: 40, scale: 0.96 }
+          : gone === "reject"
+            ? { opacity: 0, x: -32, scale: 0.98 }
+            : { opacity: 1, x: 0, y: 0, scale: 1 }
+      }
       exit={{ opacity: 0, y: -8 }}
-      transition={{ duration: 0.25, ease: "easeOut" }}
+      transition={{ duration: 0.26, ease: [0.32, 0.72, 0, 1] }}
       className={cn(
         "glass rounded-2xl p-5",
         "hover:border-white/15 transition-colors",

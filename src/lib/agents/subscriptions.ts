@@ -1,9 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  isPlaidConfigured,
+  listPlaidItems,
+  syncPlaidSubscriptions,
+} from "@/lib/integrations/plaid";
 
 /**
- * Simulated subscription tracker. In production this would plug into a bank
- * aggregator (Plaid, Teller) and email receipt parser. For the MVP we seed
- * a plausible catalog on first login.
+ * Subscription tracker. If the user has linked a bank via Plaid we sync real
+ * recurring charges; otherwise we fall back to a plausible seeded catalog so
+ * the dashboard is never empty. Gmail receipt parsing is a future layer that
+ * will complement Plaid for merchants that don't report cleanly.
  */
 
 const DAY = 86_400_000;
@@ -50,10 +56,26 @@ const SEED_SUBSCRIPTIONS = [
   },
 ];
 
-export async function seedSubscriptionsIfEmpty(
+export async function seedOrSyncSubscriptions(
   supabase: SupabaseClient,
   userId: string,
 ): Promise<void> {
+  // Prefer real bank data when available. Plaid's recurring detection
+  // surfaces actual monthly/annual charges from the user's transaction
+  // history; we upsert those into `subscriptions` with source='plaid'.
+  if (isPlaidConfigured()) {
+    try {
+      const items = await listPlaidItems(userId);
+      if (items.length > 0) {
+        await syncPlaidSubscriptions(userId);
+        return;
+      }
+    } catch (err) {
+      console.error("[subscriptions] plaid sync failed", err);
+      // Fall through to seed so the dashboard still works.
+    }
+  }
+
   const { count, error } = await supabase
     .from("subscriptions")
     .select("id", { count: "exact", head: true })
@@ -65,10 +87,14 @@ export async function seedSubscriptionsIfEmpty(
     ...s,
     user_id: userId,
     status: "active" as const,
+    source: "seed" as const,
   }));
   const { error: insertErr } = await supabase.from("subscriptions").insert(rows);
   if (insertErr) throw insertErr;
 }
+
+// Keep the old export name as an alias for now so any stale imports still work.
+export const seedSubscriptionsIfEmpty = seedOrSyncSubscriptions;
 
 /**
  * Finds active subscriptions the user hasn't touched in `staleDays` days and

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { seedInboxIfEmpty } from "@/lib/agents/gmail";
+import { seedOrSyncInbox } from "@/lib/agents/gmail";
 import {
   proposeCancellationsForStale,
-  seedSubscriptionsIfEmpty,
+  seedOrSyncSubscriptions,
 } from "@/lib/agents/subscriptions";
 
 export const runtime = "nodejs";
@@ -18,8 +18,8 @@ export async function POST() {
   }
 
   await Promise.all([
-    seedInboxIfEmpty(supabase, user.id),
-    seedSubscriptionsIfEmpty(supabase, user.id),
+    seedOrSyncInbox(supabase, user.id),
+    seedOrSyncSubscriptions(supabase, user.id),
   ]);
 
   const queued = await proposeCancellationsForStale(supabase, user.id, 30);

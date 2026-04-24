@@ -2,6 +2,9 @@ import { anthropic } from "@ai-sdk/anthropic";
 import { streamText, stepCountIs, type UIMessage, convertToModelMessages } from "ai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildTools } from "./tools";
+import { sendGmailReply } from "@/lib/integrations/gmail";
+import { getGoogleTokens } from "@/lib/integrations/google";
+import { createCalendarEvent } from "@/lib/integrations/calendar";
 import type { Task } from "../types";
 
 /**
@@ -83,15 +86,48 @@ export async function execute(
   switch (task.kind) {
     case "email_reply":
     case "email_decline": {
-      const emailId = (task.payload as { email_id?: string }).email_id;
-      if (emailId) {
+      const payload = task.payload as {
+        email_id?: string;
+        to?: string;
+        subject?: string;
+        body?: string;
+        source?: "seed" | "gmail";
+        gmail_message_id?: string | null;
+        gmail_thread_id?: string | null;
+      };
+
+      // If the original email was a real Gmail message AND Gmail is connected,
+      // actually send the reply via the Gmail API.
+      const isRealSource = payload.source === "gmail";
+      const hasGmail = isRealSource
+        ? Boolean((await getGoogleTokens(task.user_id))?.access_token)
+        : false;
+
+      if (isRealSource && hasGmail && payload.to && payload.subject && payload.body) {
+        const sent = await sendGmailReply(task.user_id, {
+          to: payload.to,
+          subject: payload.subject,
+          body: payload.body,
+          in_reply_to_gmail_id: payload.gmail_message_id ?? null,
+          thread_id: payload.gmail_thread_id ?? null,
+        });
+        result = {
+          delivered_at: new Date().toISOString(),
+          simulated: false,
+          gmail_message_id: sent.gmail_message_id,
+          thread_id: sent.thread_id,
+        };
+      } else {
+        result = { delivered_at: new Date().toISOString(), simulated: true };
+      }
+
+      if (payload.email_id) {
         await supabase
           .from("emails")
           .update({ handled: true })
-          .eq("id", emailId)
+          .eq("id", payload.email_id)
           .eq("user_id", task.user_id);
       }
-      result = { delivered_at: new Date().toISOString(), simulated: true };
       break;
     }
 
@@ -109,10 +145,40 @@ export async function execute(
     }
 
     case "schedule_meeting": {
-      result = {
-        calendar_event_id: `evt_${Math.random().toString(36).slice(2, 10)}`,
-        simulated: true,
+      const payload = task.payload as {
+        attendee_email?: string;
+        title?: string;
+        start?: string;
+        end?: string;
+        duration_minutes?: number;
+        notes?: string;
       };
+      const hasGoogle = Boolean((await getGoogleTokens(task.user_id))?.access_token);
+      if (
+        hasGoogle &&
+        payload.start &&
+        payload.end &&
+        payload.title &&
+        payload.attendee_email
+      ) {
+        const event = await createCalendarEvent(task.user_id, {
+          summary: payload.title,
+          description: payload.notes,
+          start: payload.start,
+          end: payload.end,
+          attendees: [payload.attendee_email],
+        });
+        result = {
+          calendar_event_id: event.id,
+          html_link: event.html_link,
+          simulated: false,
+        };
+      } else {
+        result = {
+          calendar_event_id: `evt_${Math.random().toString(36).slice(2, 10)}`,
+          simulated: true,
+        };
+      }
       break;
     }
 

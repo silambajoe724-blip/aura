@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { saveGoogleTokens } from "@/lib/integrations/google";
 
 export async function GET(request: NextRequest) {
   const { searchParams, protocol } = request.nextUrl;
@@ -14,11 +15,10 @@ export async function GET(request: NextRequest) {
   const host = request.headers.get("host") ?? request.nextUrl.host;
   const origin = `${protocol}//${host}`;
 
-  // We build the redirect response up-front and wire cookie mutations straight
-  // into it. Writing to `cookies()` from `next/headers` inside a Route Handler
-  // that returns a redirect does not always carry Set-Cookie over to the
-  // redirected response in Next 16, which silently drops the session and
-  // bounces the user back to /login.
+  // Build the redirect up-front and attach cookies directly to it. Writing to
+  // `cookies()` from `next/headers` inside a Route Handler that returns a
+  // redirect does not reliably carry Set-Cookie over to the redirected
+  // response in Next 16, which silently drops the session.
   const response = code
     ? NextResponse.redirect(`${origin}${next}`)
     : NextResponse.redirect(`${origin}/login?error=auth_callback_failed`);
@@ -42,9 +42,36 @@ export async function GET(request: NextRequest) {
     },
   );
 
-  const { error } = await supabase.auth.exchangeCodeForSession(code);
-  if (error) {
+  const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+  if (error || !data.session) {
     return NextResponse.redirect(`${origin}/login?error=auth_callback_failed`);
+  }
+
+  // If this was a Google OAuth sign-in, Supabase returns the provider's access
+  // + refresh token ONCE on the session. Persist them so the server can act
+  // as the user against the Gmail / Calendar APIs later.
+  const session = data.session;
+  const providerToken = session.provider_token;
+  const providerRefreshToken = session.provider_refresh_token;
+  const googleIdentity = data.user?.identities?.find((i) => i.provider === "google");
+
+  if (providerToken && googleIdentity) {
+    try {
+      await saveGoogleTokens({
+        user_id: data.user.id,
+        provider_user_id: googleIdentity.id,
+        provider_account_email: googleIdentity.identity_data?.email ?? data.user.email ?? null,
+        access_token: providerToken,
+        refresh_token: providerRefreshToken ?? null,
+        expires_in: session.expires_in,
+        scope: (googleIdentity.identity_data?.scope as string | undefined) ?? null,
+      });
+    } catch (err) {
+      // Don't block sign-in if token persistence fails — the user is still
+      // authenticated, they just won't have a Gmail sync. We log and keep
+      // moving. Reconnect flow will retry.
+      console.error("saveGoogleTokens failed", err);
+    }
   }
 
   return response;

@@ -3,10 +3,11 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { AnimatePresence, motion } from "framer-motion";
-import { Sparkles, Send, Loader2 } from "lucide-react";
+import { Sparkles, Send, Loader2, Mic, MicOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { useVoiceInput } from "@/lib/useVoiceInput";
 
 const SUGGESTIONS = [
   "Summarize my inbox",
@@ -48,6 +49,13 @@ export function CommandBar() {
     setInput("");
   }
 
+  const voice = useVoiceInput({
+    onTranscript: (text, isFinal) => {
+      setInput(text);
+      if (isFinal && text.trim()) submit(text);
+    },
+  });
+
   const lastAssistant = [...messages]
     .reverse()
     .find((m) => m.role === "assistant");
@@ -75,10 +83,31 @@ export function CommandBar() {
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Tell Aura what to handle… (⌘K)"
+          placeholder={voice.listening ? "Listening…" : "Tell Aura what to handle… (⌘K)"}
           className="flex-1 bg-transparent text-[15px] text-white placeholder:text-white/40 focus:outline-none"
           disabled={busy}
         />
+        {voice.supported ? (
+          <button
+            type="button"
+            onClick={voice.toggle}
+            disabled={busy}
+            aria-label={voice.listening ? "Stop listening" : "Start voice command"}
+            className={cn(
+              "inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
+              voice.listening
+                ? "bg-red-400/20 text-red-300 ring-1 ring-red-400/40 animate-pulse"
+                : "bg-white/[0.04] text-white/60 hover:bg-white/[0.08] hover:text-white",
+              "disabled:opacity-40",
+            )}
+          >
+            {voice.listening ? (
+              <MicOff className="h-3.5 w-3.5" />
+            ) : (
+              <Mic className="h-3.5 w-3.5" />
+            )}
+          </button>
+        ) : null}
         <button
           type="submit"
           disabled={!input.trim() || busy}

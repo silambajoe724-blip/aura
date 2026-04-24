@@ -1,6 +1,11 @@
 import { tool } from "ai";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  findFreeSlots,
+  listUpcomingEvents,
+} from "@/lib/integrations/calendar";
+import { getGoogleTokens } from "@/lib/integrations/google";
 
 /**
  * Aura tools — the primitives the ActionAgent can call.
@@ -18,6 +23,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 export interface ToolContext {
   supabase: SupabaseClient;
   userId: string;
+}
+
+function fallbackStart(): Date {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(10, 0, 0, 0);
+  return d;
 }
 
 export function buildTools(ctx: ToolContext) {
@@ -60,7 +72,7 @@ export function buildTools(ctx: ToolContext) {
       execute: async ({ email_id, draft_subject, draft_body, reasoning }) => {
         const { data: email, error: fetchErr } = await supabase
           .from("emails")
-          .select("from_email, from_name, subject")
+          .select("from_email, from_name, subject, source, external_id, thread_id")
           .eq("id", email_id)
           .eq("user_id", userId)
           .single();
@@ -79,6 +91,9 @@ export function buildTools(ctx: ToolContext) {
               subject: draft_subject,
               body: draft_body,
               original_subject: email.subject,
+              source: email.source,
+              gmail_message_id: email.external_id,
+              gmail_thread_id: email.thread_id,
             },
           })
           .select()
@@ -98,7 +113,7 @@ export function buildTools(ctx: ToolContext) {
       execute: async ({ email_id, decline_body }) => {
         const { data: email, error: fetchErr } = await supabase
           .from("emails")
-          .select("from_email, from_name, subject")
+          .select("from_email, from_name, subject, source, external_id, thread_id")
           .eq("id", email_id)
           .eq("user_id", userId)
           .single();
@@ -116,6 +131,9 @@ export function buildTools(ctx: ToolContext) {
               to: email.from_email,
               subject: `Re: ${email.subject}`,
               body: decline_body,
+              source: email.source,
+              gmail_message_id: email.external_id,
+              gmail_thread_id: email.thread_id,
             },
           })
           .select()
@@ -197,21 +215,69 @@ export function buildTools(ctx: ToolContext) {
       },
     }),
 
+    list_calendar_events: tool({
+      description:
+        "List the user's upcoming Google Calendar events (next 10 by default). Returns null-safe empty array if Calendar is not connected.",
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(50).default(10),
+      }),
+      execute: async ({ limit }) => {
+        const events = await listUpcomingEvents(userId, limit);
+        if (!events) return { connected: false, events: [] };
+        return { connected: true, events };
+      },
+    }),
+
     propose_meeting: tool({
       description:
-        "Find a mutually free slot (simulated) and queue a calendar invite for approval.",
+        "Queue a calendar invite for approval. Finds a real free slot on Google Calendar if connected; otherwise picks tomorrow at 10am as a sensible default.",
       inputSchema: z.object({
         attendee_email: z.string().email(),
         title: z.string(),
         duration_minutes: z.number().int().min(15).max(240).default(30),
         notes: z.string().optional(),
+        earliest: z
+          .string()
+          .optional()
+          .describe("ISO datetime — earliest acceptable start. Defaults to now."),
+        latest: z
+          .string()
+          .optional()
+          .describe("ISO datetime — latest acceptable start. Defaults to +7d."),
       }),
-      execute: async ({ attendee_email, title, duration_minutes, notes }) => {
-        // Simulated scheduling: pick tomorrow at 10am local time.
-        const start = new Date();
-        start.setDate(start.getDate() + 1);
-        start.setHours(10, 0, 0, 0);
-        const end = new Date(start.getTime() + duration_minutes * 60_000);
+      execute: async ({
+        attendee_email,
+        title,
+        duration_minutes,
+        notes,
+        earliest,
+        latest,
+      }) => {
+        const tokens = await getGoogleTokens(userId);
+        let start: Date;
+        let end: Date;
+        let source: "calendar" | "default" = "default";
+
+        if (tokens) {
+          const slots = await findFreeSlots(userId, {
+            duration_minutes,
+            earliest,
+            latest,
+            working_hours: { start_hour: 9, end_hour: 18 },
+          });
+          const first = slots?.[0];
+          if (first) {
+            start = new Date(first.start);
+            end = new Date(start.getTime() + duration_minutes * 60_000);
+            source = "calendar";
+          } else {
+            start = fallbackStart();
+            end = new Date(start.getTime() + duration_minutes * 60_000);
+          }
+        } else {
+          start = fallbackStart();
+          end = new Date(start.getTime() + duration_minutes * 60_000);
+        }
 
         const { data, error } = await supabase
           .from("tasks")
@@ -226,12 +292,18 @@ export function buildTools(ctx: ToolContext) {
               start: start.toISOString(),
               end: end.toISOString(),
               duration_minutes,
+              source,
             },
           })
           .select()
           .single();
         if (error) throw error;
-        return { task_id: data.id, status: "pending_approval" };
+        return {
+          task_id: data.id,
+          status: "pending_approval",
+          proposed_start: start.toISOString(),
+          slot_source: source,
+        };
       },
     }),
 
