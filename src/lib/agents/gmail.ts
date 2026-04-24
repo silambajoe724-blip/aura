@@ -1,9 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getGoogleTokens } from "@/lib/integrations/google";
+import { syncRecentInbox } from "@/lib/integrations/gmail";
 
 /**
- * Simulated Gmail — seeds the `emails` table with a realistic-looking inbox
- * the first time a new user opens the dashboard. In production this would be
- * replaced by the Gmail API integration and a sync worker.
+ * Email provider logic — dispatches between the real Gmail integration (when
+ * the user has connected Google OAuth) and a seeded demo inbox otherwise.
  */
 
 const SEED_EMAILS = [
@@ -57,18 +58,43 @@ const SEED_EMAILS = [
   },
 ];
 
-export async function seedInboxIfEmpty(
+/**
+ * On first render: if the user has Gmail connected, trigger a lightweight
+ * sync (best-effort). Otherwise seed a demo inbox so the dashboard isn't
+ * empty. Idempotent — safe to call on every page load.
+ */
+export async function seedOrSyncInbox(
   supabase: SupabaseClient,
   userId: string,
 ): Promise<void> {
-  const { count, error } = await supabase
+  let hasGoogle = false;
+  try {
+    const tokens = await getGoogleTokens(userId);
+    hasGoogle = Boolean(tokens?.access_token);
+  } catch {
+    hasGoogle = false;
+  }
+
+  if (hasGoogle) {
+    try {
+      await syncRecentInbox(userId, 20);
+    } catch (err) {
+      console.error("syncRecentInbox failed", err);
+    }
+    return;
+  }
+
+  const { count } = await supabase
     .from("emails")
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId);
-  if (error) throw error;
   if ((count ?? 0) > 0) return;
 
-  const rows = SEED_EMAILS.map((e) => ({ ...e, user_id: userId, handled: false }));
-  const { error: insertErr } = await supabase.from("emails").insert(rows);
-  if (insertErr) throw insertErr;
+  const rows = SEED_EMAILS.map((e) => ({
+    ...e,
+    user_id: userId,
+    handled: false,
+    source: "seed" as const,
+  }));
+  await supabase.from("emails").insert(rows);
 }

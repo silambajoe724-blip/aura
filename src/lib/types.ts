@@ -48,7 +48,18 @@ export interface Email {
   snippet: string;
   priority: "high" | "medium" | "low";
   handled: boolean;
+  source: "seed" | "gmail";
+  external_id: string | null;
+  thread_id: string | null;
+  internal_date: string | null;
   created_at: string;
+}
+
+export interface UserIntegration {
+  user_id: string;
+  provider: "google";
+  provider_account_email: string | null;
+  last_synced_at: string | null;
 }
 
 export interface Profile {

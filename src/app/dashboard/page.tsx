@@ -6,10 +6,11 @@ import { PendingActionCard } from "@/components/PendingActionCard";
 import { ScanButton } from "@/components/ScanButton";
 import { SignOutButton } from "@/components/SignOutButton";
 import { SubscriptionList } from "@/components/SubscriptionList";
-import { seedInboxIfEmpty } from "@/lib/agents/gmail";
+import { GmailStatus } from "@/components/GmailStatus";
+import { seedOrSyncInbox } from "@/lib/agents/gmail";
 import { seedSubscriptionsIfEmpty } from "@/lib/agents/subscriptions";
 import { createClient } from "@/lib/supabase/server";
-import type { Subscription, Task } from "@/lib/types";
+import type { Subscription, Task, UserIntegration } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -24,13 +25,13 @@ export default async function DashboardPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  // First-login seeding (idempotent).
+  // First-login seeding / incremental Gmail sync (idempotent).
   await Promise.all([
-    seedInboxIfEmpty(supabase, user.id),
+    seedOrSyncInbox(supabase, user.id),
     seedSubscriptionsIfEmpty(supabase, user.id),
   ]);
 
-  const [pendingRes, subsRes, inboxCountRes] = await Promise.all([
+  const [pendingRes, subsRes, inboxCountRes, integrationRes] = await Promise.all([
     supabase
       .from("tasks")
       .select("*")
@@ -50,11 +51,18 @@ export default async function DashboardPage() {
       .select("id", { count: "exact", head: true })
       .eq("user_id", user.id)
       .eq("handled", false),
+    supabase
+      .from("user_integrations")
+      .select("user_id, provider, provider_account_email, last_synced_at")
+      .eq("user_id", user.id)
+      .eq("provider", "google")
+      .maybeSingle(),
   ]);
 
   const pending = (pendingRes.data ?? []) as Task[];
   const subs = (subsRes.data ?? []) as Subscription[];
   const inboxCount = inboxCountRes.count ?? 0;
+  const integration = (integrationRes.data ?? null) as UserIntegration | null;
 
   const monthlySpend = subs.reduce((total, s) => {
     switch (s.billing_cycle) {
@@ -146,6 +154,12 @@ export default async function DashboardPage() {
               across {subs.length} subscriptions
             </p>
           </GlassCard>
+
+          <GmailStatus
+            connected={Boolean(integration)}
+            account={integration?.provider_account_email ?? null}
+            lastSyncedAt={integration?.last_synced_at ?? null}
+          />
 
           <GlassCard>
             <p className="mb-3 text-xs uppercase tracking-[0.18em] text-white/40">

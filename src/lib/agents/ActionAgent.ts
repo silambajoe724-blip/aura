@@ -2,6 +2,8 @@ import { anthropic } from "@ai-sdk/anthropic";
 import { streamText, stepCountIs, type UIMessage, convertToModelMessages } from "ai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildTools } from "./tools";
+import { sendGmailReply } from "@/lib/integrations/gmail";
+import { getGoogleTokens } from "@/lib/integrations/google";
 import type { Task } from "../types";
 
 /**
@@ -83,15 +85,48 @@ export async function execute(
   switch (task.kind) {
     case "email_reply":
     case "email_decline": {
-      const emailId = (task.payload as { email_id?: string }).email_id;
-      if (emailId) {
+      const payload = task.payload as {
+        email_id?: string;
+        to?: string;
+        subject?: string;
+        body?: string;
+        source?: "seed" | "gmail";
+        gmail_message_id?: string | null;
+        gmail_thread_id?: string | null;
+      };
+
+      // If the original email was a real Gmail message AND Gmail is connected,
+      // actually send the reply via the Gmail API.
+      const isRealSource = payload.source === "gmail";
+      const hasGmail = isRealSource
+        ? Boolean((await getGoogleTokens(task.user_id))?.access_token)
+        : false;
+
+      if (isRealSource && hasGmail && payload.to && payload.subject && payload.body) {
+        const sent = await sendGmailReply(task.user_id, {
+          to: payload.to,
+          subject: payload.subject,
+          body: payload.body,
+          in_reply_to_gmail_id: payload.gmail_message_id ?? null,
+          thread_id: payload.gmail_thread_id ?? null,
+        });
+        result = {
+          delivered_at: new Date().toISOString(),
+          simulated: false,
+          gmail_message_id: sent.gmail_message_id,
+          thread_id: sent.thread_id,
+        };
+      } else {
+        result = { delivered_at: new Date().toISOString(), simulated: true };
+      }
+
+      if (payload.email_id) {
         await supabase
           .from("emails")
           .update({ handled: true })
-          .eq("id", emailId)
+          .eq("id", payload.email_id)
           .eq("user_id", task.user_id);
       }
-      result = { delivered_at: new Date().toISOString(), simulated: true };
       break;
     }
 

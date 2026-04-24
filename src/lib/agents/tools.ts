@@ -60,7 +60,7 @@ export function buildTools(ctx: ToolContext) {
       execute: async ({ email_id, draft_subject, draft_body, reasoning }) => {
         const { data: email, error: fetchErr } = await supabase
           .from("emails")
-          .select("from_email, from_name, subject")
+          .select("from_email, from_name, subject, source, external_id, thread_id")
           .eq("id", email_id)
           .eq("user_id", userId)
           .single();
@@ -79,6 +79,9 @@ export function buildTools(ctx: ToolContext) {
               subject: draft_subject,
               body: draft_body,
               original_subject: email.subject,
+              source: email.source,
+              gmail_message_id: email.external_id,
+              gmail_thread_id: email.thread_id,
             },
           })
           .select()
@@ -98,7 +101,7 @@ export function buildTools(ctx: ToolContext) {
       execute: async ({ email_id, decline_body }) => {
         const { data: email, error: fetchErr } = await supabase
           .from("emails")
-          .select("from_email, from_name, subject")
+          .select("from_email, from_name, subject, source, external_id, thread_id")
           .eq("id", email_id)
           .eq("user_id", userId)
           .single();
@@ -116,6 +119,9 @@ export function buildTools(ctx: ToolContext) {
               to: email.from_email,
               subject: `Re: ${email.subject}`,
               body: decline_body,
+              source: email.source,
+              gmail_message_id: email.external_id,
+              gmail_thread_id: email.thread_id,
             },
           })
           .select()
