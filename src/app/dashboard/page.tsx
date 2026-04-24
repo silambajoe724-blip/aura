@@ -9,6 +9,8 @@ import { SubscriptionList } from "@/components/SubscriptionList";
 import { GmailStatus } from "@/components/GmailStatus";
 import { BankStatus } from "@/components/BankStatus";
 import { CalendarUpcoming } from "@/components/CalendarUpcoming";
+import { OnboardingChecklist } from "@/components/OnboardingChecklist";
+import { WelcomeModal } from "@/components/WelcomeModal";
 import { seedOrSyncInbox } from "@/lib/agents/gmail";
 import { seedOrSyncSubscriptions } from "@/lib/agents/subscriptions";
 import { listUpcomingEvents, type CalendarEvent } from "@/lib/integrations/calendar";
@@ -35,8 +37,14 @@ export default async function DashboardPage() {
     seedOrSyncSubscriptions(supabase, user.id),
   ]);
 
-  const [pendingRes, subsRes, inboxCountRes, integrationRes, plaidItemsRes] =
-    await Promise.all([
+  const [
+    pendingRes,
+    subsRes,
+    inboxCountRes,
+    integrationRes,
+    plaidItemsRes,
+    executedCountRes,
+  ] = await Promise.all([
     supabase
       .from("tasks")
       .select("*")
@@ -67,6 +75,11 @@ export default async function DashboardPage() {
       .select("item_id, institution_name, last_synced_at")
       .eq("user_id", user.id)
       .order("created_at", { ascending: true }),
+    supabase
+      .from("tasks")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .eq("status", "executed"),
   ]);
 
   const pending = (pendingRes.data ?? []) as Task[];
@@ -79,6 +92,7 @@ export default async function DashboardPage() {
     last_synced_at: string | null;
   }>;
   const plaidConfigured = isPlaidConfigured();
+  const executedCount = executedCountRes.count ?? 0;
 
   // Calendar is best-effort: if the user hasn't connected Google (or the
   // API hiccups), render the "not connected" state rather than fail the page.
@@ -113,6 +127,39 @@ export default async function DashboardPage() {
           <SignOutButton />
         </div>
       </header>
+
+      <WelcomeModal />
+
+      <section className="mt-8">
+        <OnboardingChecklist
+          steps={[
+            {
+              id: "gmail",
+              title: "Connect Gmail",
+              description: "Let Aura read and reply to emails on your behalf.",
+              completed: Boolean(integration),
+              anchor: "#gmail",
+            },
+            {
+              id: "bank",
+              title: "Link your bank",
+              description: plaidConfigured
+                ? "Detect real recurring charges automatically."
+                : "Coming soon — admin needs to configure Plaid.",
+              completed: plaidItems.length > 0,
+              disabled: !plaidConfigured,
+              anchor: "#bank",
+            },
+            {
+              id: "first_approve",
+              title: "Approve your first action",
+              description:
+                "Click Scan or tell Aura what to do — then tap Approve on a card.",
+              completed: executedCount > 0,
+            },
+          ]}
+        />
+      </section>
 
       <section className="mt-10">
         <p className="text-xs uppercase tracking-[0.22em] text-white/40">
@@ -180,13 +227,17 @@ export default async function DashboardPage() {
             </p>
           </GlassCard>
 
-          <GmailStatus
-            connected={Boolean(integration)}
-            account={integration?.provider_account_email ?? null}
-            lastSyncedAt={integration?.last_synced_at ?? null}
-          />
+          <div id="gmail" className="scroll-mt-20">
+            <GmailStatus
+              connected={Boolean(integration)}
+              account={integration?.provider_account_email ?? null}
+              lastSyncedAt={integration?.last_synced_at ?? null}
+            />
+          </div>
 
-          <BankStatus items={plaidItems} configured={plaidConfigured} />
+          <div id="bank" className="scroll-mt-20">
+            <BankStatus items={plaidItems} configured={plaidConfigured} />
+          </div>
 
           <CalendarUpcoming
             connected={calendarEvents !== null}
