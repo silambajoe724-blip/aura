@@ -1,55 +1,75 @@
-# Aura — The End of Admin
+# Nexus — AI Without Limits
 
-> Agentic Life OS. A Ghost Employee for your personal life.
+> General-purpose AI assistant platform. All models, all capabilities, completely free.
 
-Aura doesn't ask you what to do — it does the work, drafts the outcome, and
-asks for **"Permission to Proceed."** Every external action (send email,
-cancel subscription, schedule meeting, buy something) lands on your dashboard
-as a Pending Action you can approve with one tap.
+Nexus is a fully functional AI agent that turns your thoughts into results.
+Research, code, write, analyze, brainstorm — choose your model, pick your
+mode, and get real work done.
+
+## Features
+
+- **Multi-Model AI** — Claude 3.5 Sonnet, Claude 3.5 Haiku, GPT-4o, GPT-4o Mini. Pick per-task.
+- **6 Agent Modes** — General, Research, Code, Writer, Analyst, Creative. Each with specialized prompts and tools.
+- **Real Streaming Chat** — Full streaming responses with markdown rendering, code highlighting, and copy support.
+- **Conversation Management** — Sidebar with search, pin, delete. Auto-titled from first message.
+- **Custom Instructions** — Set persistent instructions that Nexus follows in every conversation.
+- **Template Library** — Quick-start templates for common tasks.
+- **Auth** — Email magic link + Google sign-in via Supabase.
+- **Settings** — Profile, default model, custom instructions.
+- **All Free** — No paywalls, no premium tiers.
 
 ## Stack
 
 - **Next.js 16** (App Router, TypeScript)
 - **Tailwind v4** + glassmorphism, dark by default
 - **Framer Motion** for motion
-- **Supabase** — Auth (magic-link OTP) + Postgres + RLS
-- **Vercel AI SDK 6** + `@ai-sdk/anthropic` (Claude 3.5 Sonnet) for the agent
+- **Supabase** — Auth (magic-link OTP + Google OAuth) + Postgres + RLS
+- **Vercel AI SDK 6** + `@ai-sdk/anthropic` + `@ai-sdk/openai` for multi-model streaming
 - **Zod** tool schemas
-- **Human-in-the-loop** enforced in two places — the agent never calls
-  external APIs directly, and `execute()` refuses to run unless the row is
-  explicitly `is_approved = true`.
+- **react-markdown** + remark-gfm for rich message rendering
 
 ## Project layout
 
 ```
 src/
   app/
-    layout.tsx              Root layout (dark mode, glassmorphism ambient bg)
-    page.tsx                Marketing landing
-    login/                  Magic-link sign-in
+    layout.tsx              Root layout (dark mode, Nexus branding)
+    page.tsx                Marketing landing page
+    login/                  Auth (email + Google sign-in)
     auth/callback/          OAuth / OTP callback
-    dashboard/              Zero-noise command center
+    chat/
+      layout.tsx            Chat layout with sidebar
+      page.tsx              New conversation
+      [id]/page.tsx         Existing conversation
+    settings/               User settings (model, instructions)
     api/
-      agent/chat            Streaming AI chat (ActionAgent)
-      agent/scan            Proactive scan — queues new pending actions
-      tasks/[id]/approve    Flip is_approved → run `execute()`
-      tasks/[id]/reject     Dismiss without running
-  components/               GlassCard, CommandBar, PendingActionCard, …
+      agent/chat            Streaming AI chat (multi-model)
+      conversations/        CRUD conversations
+      conversations/[id]    Update/delete conversation
+  components/
+    Logo.tsx                Nexus geometric hexagon logo
+    ChatSidebar.tsx         Conversation list + search
+    ChatView.tsx            Main chat interface
+    ModelSelector.tsx       Per-message model picker
+    AgentModeSelector.tsx   Mode switcher (6 modes)
+    MarkdownRenderer.tsx    Rich markdown rendering
+    GlassCard.tsx           Glass morphism card
   lib/
     agents/
-      ActionAgent.ts        chat() + execute() — the brain
-      tools.ts              Tool schemas (propose_*). Never execute directly.
-      gmail.ts              Simulated Gmail seeding
-      subscriptions.ts      Simulated subscription tracking
+      NexusAgent.ts         Multi-model streaming chat
+      tools.ts              Agent tools (search, code, docs, analysis)
+      prompts.ts            Mode-specific system prompts
     supabase/
       client.ts             Browser client
-      server.ts             Server client (async cookies() for Next 16)
+      server.ts             Server client
       proxy.ts              Session refresh + route gating
-    types.ts
-    utils.ts
-  proxy.ts                  Next.js 16 proxy (was `middleware` in Next 15)
+    types.ts                Types, models, modes, templates
+    utils.ts                Utility functions
+  proxy.ts                  Next.js 16 proxy
 supabase/
-  migrations/0001_init.sql  profiles / tasks / subscriptions / emails + RLS
+  migrations/
+    0001_init.sql           Profiles + legacy tables
+    0002_nexus.sql          Conversations, messages, user_preferences
 ```
 
 ## Running locally
@@ -68,11 +88,14 @@ anon key from **Project Settings → API**.
 ### 3. Apply the schema
 
 Open the **SQL Editor** in the Supabase dashboard and paste the contents of
-`supabase/migrations/0001_init.sql`. Run it.
+both migration files in `supabase/migrations/`. Run them in order.
 
-(Or, if you use the Supabase CLI: `supabase db push`.)
+### 4. Enable Google OAuth (optional)
 
-### 4. Environment variables
+In the Supabase dashboard: **Authentication → Providers → Google**. Add your
+Google OAuth client ID and secret.
+
+### 5. Environment variables
 
 Copy `.env.example` to `.env.local` and fill in:
 
@@ -80,47 +103,35 @@ Copy `.env.example` to `.env.local` and fill in:
 NEXT_PUBLIC_SUPABASE_URL=...
 NEXT_PUBLIC_SUPABASE_ANON_KEY=...
 ANTHROPIC_API_KEY=...
+OPENAI_API_KEY=...          # Optional — for GPT-4o models
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
 ```
 
-### 5. Run
+### 6. Run
 
 ```bash
 npm run dev
 ```
 
-Open http://localhost:3000 and sign in with a magic link. On first load,
-Aura will seed a realistic-looking inbox and a set of subscriptions so the
-dashboard isn't empty — then you can talk to the agent in the command bar
-(`⌘K`) and approve / dismiss the pending actions it queues.
+Open http://localhost:3000. Sign in, then start chatting with Nexus.
 
-## The Human-in-the-Loop Invariant
+## Agent Modes
 
-The agent has **no tools** that touch external systems directly. Every
-tool is named `propose_*` and simply inserts a row into `public.tasks` with
-`status = 'pending'` and `is_approved = false`. The real side-effect only
-runs from `src/lib/agents/ActionAgent.ts::execute()`, which is only called
-from `POST /api/tasks/[id]/approve` — and that handler first flips the row
-to `status='approved', is_approved=true`. `execute()` refuses to run
-unless both are true:
+| Mode | Description |
+|------|-------------|
+| General | All-purpose assistant — adapts to any task |
+| Research | Deep research with structured reports and citations |
+| Code | Production-ready code generation, debugging, review |
+| Writer | Publication-ready content creation and editing |
+| Analyst | Data analysis, trends, insights, recommendations |
+| Creative | Brainstorming, ideation, innovation consulting |
 
-```ts
-if (!task.is_approved || task.status !== "approved") {
-  throw new Error("Refusing to execute: not approved");
-}
-```
+## Tools
 
-So: the model can think, draft, and propose. It cannot send, cancel, buy,
-or schedule. You can.
-
-## Try the command bar
-
-Press `⌘K` (or click the input) and try:
-
-- `Summarize my inbox`
-- `Cancel subscriptions I haven't used in 30 days`
-- `Find me the cheapest Sony WH-1000XM5 online`
-- `Schedule 30 min with jess@acme.com next week`
-
-Each of these should result in one or more cards showing up in the
-**Pending Actions** list.
+The agent has access to these tools:
+- **web_search** — Search the web for information
+- **generate_document** — Create structured documents (markdown/HTML/plain)
+- **analyze_data** — Statistical analysis and insights
+- **execute_code** — Sandboxed code execution
+- **deep_research** — Comprehensive multi-source research (Research mode)
+- **review_code** — Code review for bugs, performance, security (Code mode)

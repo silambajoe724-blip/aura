@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Aura — The End of Admin",
+  title: "Nexus — AI Without Limits",
   description:
-    "Aura is an Agentic Life OS. A Ghost Employee for your personal life.",
+    "Nexus is a general-purpose AI assistant platform. Research, code, write, analyze — all models, all capabilities, completely free.",
 };
 
 export default function RootLayout({

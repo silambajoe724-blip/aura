@@ -1,16 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-/**
- * Refreshes the Supabase auth session on each request and gates authed
- * routes. Called from the root `proxy.ts` (Next.js 16 renamed `middleware`
- * to `proxy`).
- */
 export async function updateSession(request: NextRequest) {
-  // Supabase strips paths / query strings from `redirect_to` back to
-  // `site_url` when the URL doesn't exactly match URIAllowList. We accept
-  // that and forward any ?code= landing on the root to the real callback
-  // route instead of fighting the validator.
   const code = request.nextUrl.searchParams.get("code");
   if (code && request.nextUrl.pathname === "/") {
     const url = request.nextUrl.clone();
@@ -60,9 +51,9 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (user && (pathname === "/" || pathname.startsWith("/login"))) {
+  if (user && (pathname === "/login" || pathname === "/login/")) {
     const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
+    url.pathname = "/chat";
     url.search = "";
     return NextResponse.redirect(url);
   }

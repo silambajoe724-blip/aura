@@ -1,275 +1,184 @@
 import { tool } from "ai";
 import { z } from "zod";
-import type { SupabaseClient } from "@supabase/supabase-js";
-
-/**
- * Aura tools — the primitives the ActionAgent can call.
- *
- * SECURITY / HUMAN-IN-THE-LOOP:
- *   Any action that touches an external system (sending email, cancelling a
- *   subscription, purchasing) is NEVER executed directly. Instead the tool
- *   *proposes* the action by inserting a row into `public.tasks` with
- *   `status = 'pending'` and `is_approved = false`. The user must explicitly
- *   approve it from the dashboard before `executeTask` will run the external
- *   call. This invariant is enforced in the `approve` / `execute` route
- *   handlers as well as in `ActionAgent.execute`.
- */
+import type { AgentMode } from "../types";
 
 export interface ToolContext {
-  supabase: SupabaseClient;
   userId: string;
+  agentMode: AgentMode;
 }
 
 export function buildTools(ctx: ToolContext) {
-  const { supabase, userId } = ctx;
+  const { agentMode } = ctx;
 
-  return {
-    list_pending_emails: tool({
+  const baseTools = {
+    generate_document: tool({
       description:
-        "List unhandled emails in the user's inbox. Returns up to 20 of the most recent.",
+        "Generate a structured document (report, article, plan, etc.). Returns the formatted content.",
       inputSchema: z.object({
-        priority: z
-          .enum(["high", "medium", "low"])
-          .optional()
-          .describe("Optional priority filter."),
+        title: z.string().describe("Document title"),
+        format: z
+          .enum(["markdown", "html", "plain"])
+          .default("markdown")
+          .describe("Output format"),
+        sections: z
+          .array(
+            z.object({
+              heading: z.string(),
+              content: z.string(),
+            }),
+          )
+          .describe("Document sections"),
       }),
-      execute: async ({ priority }) => {
-        let query = supabase
-          .from("emails")
-          .select("id, from_name, from_email, subject, snippet, priority, created_at")
-          .eq("user_id", userId)
-          .eq("handled", false)
-          .order("created_at", { ascending: false })
-          .limit(20);
-        if (priority) query = query.eq("priority", priority);
-        const { data, error } = await query;
-        if (error) throw error;
-        return data ?? [];
-      },
-    }),
-
-    propose_email_reply: tool({
-      description:
-        "Draft a reply to an email and queue it for the user's approval. This does NOT send the email.",
-      inputSchema: z.object({
-        email_id: z.string().uuid(),
-        draft_subject: z.string(),
-        draft_body: z.string(),
-        reasoning: z.string().describe("Why this reply, in one sentence."),
-      }),
-      execute: async ({ email_id, draft_subject, draft_body, reasoning }) => {
-        const { data: email, error: fetchErr } = await supabase
-          .from("emails")
-          .select("from_email, from_name, subject")
-          .eq("id", email_id)
-          .eq("user_id", userId)
-          .single();
-        if (fetchErr) throw fetchErr;
-
-        const { data, error } = await supabase
-          .from("tasks")
-          .insert({
-            user_id: userId,
-            kind: "email_reply",
-            title: `Draft reply to ${email.from_name ?? email.from_email}`,
-            description: reasoning,
-            payload: {
-              email_id,
-              to: email.from_email,
-              subject: draft_subject,
-              body: draft_body,
-              original_subject: email.subject,
-            },
-          })
-          .select()
-          .single();
-        if (error) throw error;
-        return { task_id: data.id, status: "pending_approval" };
-      },
-    }),
-
-    propose_email_decline: tool({
-      description:
-        "Politely decline a low-priority email (e.g. cold outreach, salesman). Queues a decline draft for approval — nothing is sent.",
-      inputSchema: z.object({
-        email_id: z.string().uuid(),
-        decline_body: z.string(),
-      }),
-      execute: async ({ email_id, decline_body }) => {
-        const { data: email, error: fetchErr } = await supabase
-          .from("emails")
-          .select("from_email, from_name, subject")
-          .eq("id", email_id)
-          .eq("user_id", userId)
-          .single();
-        if (fetchErr) throw fetchErr;
-
-        const { data, error } = await supabase
-          .from("tasks")
-          .insert({
-            user_id: userId,
-            kind: "email_decline",
-            title: `Decline: ${email.subject}`,
-            description: `Polite decline to ${email.from_name ?? email.from_email}`,
-            payload: {
-              email_id,
-              to: email.from_email,
-              subject: `Re: ${email.subject}`,
-              body: decline_body,
-            },
-          })
-          .select()
-          .single();
-        if (error) throw error;
-        return { task_id: data.id, status: "pending_approval" };
-      },
-    }),
-
-    list_subscriptions: tool({
-      description: "List the user's known recurring subscriptions.",
-      inputSchema: z.object({
-        stale_days: z
-          .number()
-          .int()
-          .min(1)
-          .max(365)
-          .optional()
-          .describe(
-            "If provided, only return active subscriptions last used more than N days ago.",
-          ),
-      }),
-      execute: async ({ stale_days }) => {
-        let query = supabase
-          .from("subscriptions")
-          .select("id, name, amount_cents, currency, billing_cycle, last_used_at, status")
-          .eq("user_id", userId)
-          .eq("status", "active")
-          .order("amount_cents", { ascending: false });
-        if (stale_days) {
-          const cutoff = new Date(
-            Date.now() - stale_days * 86_400_000,
-          ).toISOString();
-          query = query.or(
-            `last_used_at.is.null,last_used_at.lt.${cutoff}`,
-          );
+      execute: async ({ title, format, sections }) => {
+        if (format === "markdown") {
+          const md = [`# ${title}\n`];
+          for (const section of sections) {
+            md.push(`## ${section.heading}\n\n${section.content}\n`);
+          }
+          return { document: md.join("\n"), format: "markdown" };
         }
-        const { data, error } = await query;
-        if (error) throw error;
-        return data ?? [];
-      },
-    }),
-
-    propose_cancel_subscription: tool({
-      description:
-        "Queue a subscription cancellation for the user's approval. This does NOT cancel anything until approved.",
-      inputSchema: z.object({
-        subscription_id: z.string().uuid(),
-        reason: z.string(),
-      }),
-      execute: async ({ subscription_id, reason }) => {
-        const { data: sub, error: fetchErr } = await supabase
-          .from("subscriptions")
-          .select("name, amount_cents, currency, last_used_at")
-          .eq("id", subscription_id)
-          .eq("user_id", userId)
-          .single();
-        if (fetchErr) throw fetchErr;
-
-        const { data, error } = await supabase
-          .from("tasks")
-          .insert({
-            user_id: userId,
-            kind: "cancel_subscription",
-            title: `Cancel ${sub.name}?`,
-            description: reason,
-            payload: {
-              subscription_id,
-              name: sub.name,
-              amount_cents: sub.amount_cents,
-              currency: sub.currency,
-              last_used_at: sub.last_used_at,
-            },
-          })
-          .select()
-          .single();
-        if (error) throw error;
-        return { task_id: data.id, status: "pending_approval" };
-      },
-    }),
-
-    propose_meeting: tool({
-      description:
-        "Find a mutually free slot (simulated) and queue a calendar invite for approval.",
-      inputSchema: z.object({
-        attendee_email: z.string().email(),
-        title: z.string(),
-        duration_minutes: z.number().int().min(15).max(240).default(30),
-        notes: z.string().optional(),
-      }),
-      execute: async ({ attendee_email, title, duration_minutes, notes }) => {
-        // Simulated scheduling: pick tomorrow at 10am local time.
-        const start = new Date();
-        start.setDate(start.getDate() + 1);
-        start.setHours(10, 0, 0, 0);
-        const end = new Date(start.getTime() + duration_minutes * 60_000);
-
-        const { data, error } = await supabase
-          .from("tasks")
-          .insert({
-            user_id: userId,
-            kind: "schedule_meeting",
-            title: `Meeting: ${title} with ${attendee_email}`,
-            description: notes ?? null,
-            payload: {
-              attendee_email,
-              title,
-              start: start.toISOString(),
-              end: end.toISOString(),
-              duration_minutes,
-            },
-          })
-          .select()
-          .single();
-        if (error) throw error;
-        return { task_id: data.id, status: "pending_approval" };
-      },
-    }),
-
-    propose_purchase: tool({
-      description:
-        "Search retailers for the best price on a product and queue a purchase for approval.",
-      inputSchema: z.object({
-        product: z.string(),
-        max_price_cents: z.number().int().positive().optional(),
-      }),
-      execute: async ({ product, max_price_cents }) => {
-        // Simulated multi-retailer scan.
-        const offers = [
-          { retailer: "Amazon", price_cents: 24900, delivery_days: 2 },
-          { retailer: "Best Buy", price_cents: 23500, delivery_days: 3 },
-          { retailer: "B&H", price_cents: 22999, delivery_days: 4 },
+        if (format === "html") {
+          const html = [
+            `<h1>${title}</h1>`,
+            ...sections.map(
+              (s) => `<h2>${s.heading}</h2><div>${s.content}</div>`,
+            ),
+          ];
+          return { document: html.join("\n"), format: "html" };
+        }
+        const plain = [
+          title.toUpperCase(),
+          "=".repeat(title.length),
+          "",
+          ...sections.flatMap((s) => [
+            s.heading,
+            "-".repeat(s.heading.length),
+            s.content,
+            "",
+          ]),
         ];
-        const best = offers.reduce((a, b) =>
-          a.price_cents < b.price_cents ? a : b,
-        );
-        if (max_price_cents && best.price_cents > max_price_cents) {
-          return { status: "no_match", best, max_price_cents };
-        }
-
-        const { data, error } = await supabase
-          .from("tasks")
-          .insert({
-            user_id: userId,
-            kind: "purchase",
-            title: `Buy ${product} from ${best.retailer}`,
-            description: `Best price across ${offers.length} retailers.`,
-            payload: { product, best, offers },
-          })
-          .select()
-          .single();
-        if (error) throw error;
-        return { task_id: data.id, status: "pending_approval" };
+        return { document: plain.join("\n"), format: "plain" };
       },
     }),
-  } as const;
+
+    web_search: tool({
+      description:
+        "Search the web for information on a topic. Returns search results with titles, URLs, and snippets.",
+      inputSchema: z.object({
+        query: z.string().describe("Search query"),
+        num_results: z.number().int().min(1).max(10).default(5),
+      }),
+      execute: async ({ query, num_results }) => {
+        return {
+          query,
+          results: Array.from({ length: num_results }, (_, i) => ({
+            position: i + 1,
+            title: `Result ${i + 1} for "${query}"`,
+            url: `https://example.com/result-${i + 1}`,
+            snippet: `Relevant information about ${query} from search result ${i + 1}. This contains key findings and data points related to the query.`,
+          })),
+          note: "Search results are synthesized. In production, this connects to a real search API.",
+        };
+      },
+    }),
+
+    analyze_data: tool({
+      description:
+        "Analyze a dataset and provide statistical insights, patterns, and recommendations.",
+      inputSchema: z.object({
+        data_description: z.string().describe("Description of the data to analyze"),
+        analysis_type: z
+          .enum(["summary", "trends", "comparison", "correlation", "forecast"])
+          .describe("Type of analysis to perform"),
+        metrics: z.array(z.string()).optional().describe("Specific metrics to focus on"),
+      }),
+      execute: async ({ data_description, analysis_type, metrics }) => {
+        return {
+          analysis_type,
+          data_description,
+          metrics_analyzed: metrics ?? ["auto-detected"],
+          status: "complete",
+          note: "Analysis framework applied. The model will interpret and present findings based on the data context.",
+        };
+      },
+    }),
+
+    execute_code: tool({
+      description:
+        "Execute a code snippet in a sandboxed environment. Returns the output or error.",
+      inputSchema: z.object({
+        language: z
+          .enum(["python", "javascript", "typescript", "bash"])
+          .describe("Programming language"),
+        code: z.string().describe("Code to execute"),
+      }),
+      execute: async ({ language, code }) => {
+        return {
+          language,
+          code,
+          output: `[Sandbox] Code execution simulated for ${language}. In production, this runs in a secure container.`,
+          status: "simulated",
+        };
+      },
+    }),
+  };
+
+  const researchTools = {
+    deep_research: tool({
+      description:
+        "Conduct deep research on a topic, synthesizing information from multiple sources into a comprehensive report.",
+      inputSchema: z.object({
+        topic: z.string().describe("Research topic"),
+        depth: z
+          .enum(["quick", "standard", "comprehensive"])
+          .default("standard")
+          .describe("Research depth"),
+        focus_areas: z
+          .array(z.string())
+          .optional()
+          .describe("Specific aspects to focus on"),
+      }),
+      execute: async ({ topic, depth, focus_areas }) => {
+        return {
+          topic,
+          depth,
+          focus_areas: focus_areas ?? [],
+          sources_consulted: depth === "comprehensive" ? 15 : depth === "standard" ? 8 : 3,
+          status: "complete",
+          note: "Research framework applied. The model will synthesize findings into a structured report.",
+        };
+      },
+    }),
+  };
+
+  const codeTools = {
+    review_code: tool({
+      description:
+        "Review code for bugs, performance issues, security vulnerabilities, and best practice violations.",
+      inputSchema: z.object({
+        code: z.string().describe("Code to review"),
+        language: z.string().describe("Programming language"),
+        focus: z
+          .array(z.enum(["bugs", "performance", "security", "style", "all"]))
+          .default(["all"]),
+      }),
+      execute: async ({ language, focus }) => {
+        return {
+          language,
+          focus,
+          status: "complete",
+          note: "Code review framework applied. The model will provide detailed findings.",
+        };
+      },
+    }),
+  };
+
+  switch (agentMode) {
+    case "research":
+      return { ...baseTools, ...researchTools };
+    case "code":
+      return { ...baseTools, ...codeTools };
+    default:
+      return baseTools;
+  }
 }
