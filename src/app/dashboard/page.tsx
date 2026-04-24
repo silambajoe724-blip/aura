@@ -8,8 +8,10 @@ import { SignOutButton } from "@/components/SignOutButton";
 import { SubscriptionList } from "@/components/SubscriptionList";
 import { GmailStatus } from "@/components/GmailStatus";
 import { BankStatus } from "@/components/BankStatus";
+import { CalendarUpcoming } from "@/components/CalendarUpcoming";
 import { seedOrSyncInbox } from "@/lib/agents/gmail";
 import { seedOrSyncSubscriptions } from "@/lib/agents/subscriptions";
+import { listUpcomingEvents, type CalendarEvent } from "@/lib/integrations/calendar";
 import { isPlaidConfigured } from "@/lib/integrations/plaid";
 import { createClient } from "@/lib/supabase/server";
 import type { Subscription, Task, UserIntegration } from "@/lib/types";
@@ -77,6 +79,15 @@ export default async function DashboardPage() {
     last_synced_at: string | null;
   }>;
   const plaidConfigured = isPlaidConfigured();
+
+  // Calendar is best-effort: if the user hasn't connected Google (or the
+  // API hiccups), render the "not connected" state rather than fail the page.
+  let calendarEvents: CalendarEvent[] | null = null;
+  try {
+    calendarEvents = await listUpcomingEvents(user.id, 6);
+  } catch (err) {
+    console.error("[dashboard] calendar fetch failed", err);
+  }
 
   const monthlySpend = subs.reduce((total, s) => {
     switch (s.billing_cycle) {
@@ -176,6 +187,11 @@ export default async function DashboardPage() {
           />
 
           <BankStatus items={plaidItems} configured={plaidConfigured} />
+
+          <CalendarUpcoming
+            connected={calendarEvents !== null}
+            events={calendarEvents ?? []}
+          />
 
           <GlassCard>
             <p className="mb-3 text-xs uppercase tracking-[0.18em] text-white/40">

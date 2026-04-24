@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildTools } from "./tools";
 import { sendGmailReply } from "@/lib/integrations/gmail";
 import { getGoogleTokens } from "@/lib/integrations/google";
+import { createCalendarEvent } from "@/lib/integrations/calendar";
 import type { Task } from "../types";
 
 /**
@@ -144,10 +145,40 @@ export async function execute(
     }
 
     case "schedule_meeting": {
-      result = {
-        calendar_event_id: `evt_${Math.random().toString(36).slice(2, 10)}`,
-        simulated: true,
+      const payload = task.payload as {
+        attendee_email?: string;
+        title?: string;
+        start?: string;
+        end?: string;
+        duration_minutes?: number;
+        notes?: string;
       };
+      const hasGoogle = Boolean((await getGoogleTokens(task.user_id))?.access_token);
+      if (
+        hasGoogle &&
+        payload.start &&
+        payload.end &&
+        payload.title &&
+        payload.attendee_email
+      ) {
+        const event = await createCalendarEvent(task.user_id, {
+          summary: payload.title,
+          description: payload.notes,
+          start: payload.start,
+          end: payload.end,
+          attendees: [payload.attendee_email],
+        });
+        result = {
+          calendar_event_id: event.id,
+          html_link: event.html_link,
+          simulated: false,
+        };
+      } else {
+        result = {
+          calendar_event_id: `evt_${Math.random().toString(36).slice(2, 10)}`,
+          simulated: true,
+        };
+      }
       break;
     }
 
